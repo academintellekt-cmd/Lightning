@@ -3,9 +3,11 @@
   const cfg=await lightning.getConfig();
   const storagePrefix=cfg.interfaceTestMode?'lightning.preview':'lightning',boardKey=storagePrefix+'.board',cardsKey=storagePrefix+'.rfid.cards',languageKey=storagePrefix+'.lang';
   let preview=null;
+  let pendingLanguage=null,appReady=false;
   let technicianState=await lightning.getTechnician();
+  let lastTechLanguage=technicianState.settings?.language||'ru';
   const technicianView=new LightningTechnician(lightning,role);technicianView.update(technicianState);
-  lightning.onTechnician(s=>{technicianState=s;technicianView.update(s);if(role==='control'&&queueShown()!==queueWasShown)render()});
+  lightning.onTechnician(s=>{const queueWasShown=appReady&&queueShown();technicianState=s;technicianView.update(s);if(s.settings?.language&&s.settings.language!==lastTechLanguage){lastTechLanguage=s.settings.language;pendingLanguage=s.settings.language;if(appReady)publish()}if(appReady){renderSideTest();if(role==='control'&&queueShown()!==queueWasShown)render()}});
   const gatewayMode=!!cfg.strivex?.enabled&&cfg.strivex.transport==='websocket';
   function applyOrientation(){const configured=role==='control'?(cfg.controlOrientation||'auto'):'landscape',orientation=configured==='auto'?(innerHeight>innerWidth?'portrait':'landscape'):configured;document.body.classList.toggle('portrait',orientation==='portrait');document.body.classList.toggle('landscape',orientation!=='portrait')}
   applyOrientation();window.addEventListener('resize',applyOrientation);
@@ -101,7 +103,15 @@
       paint:['カラー征服','30秒を5ラウンド。相手は同じ位置を塗り替えられます。'],catchColor:['自分の色をつかめ','点滅ボタンが青またはオレンジの時に押します。'],
       intersection:['交点をつかめ','2つの光が重なるボタンを押します。'],pong:['2Dピンポン','ラケットが緑になった瞬間にサーブまたはリターンします。']})
   };
-  let lang=localStorage.getItem(languageKey)||cfg.language||'ru',langOpen=false,quitConfirm=false;
+  const POSITION_TEXT={
+    ru:{left:'Встаньте слева',right:'Встаньте справа'},
+    en:{left:'Stand on the left',right:'Stand on the right'},
+    de:{left:'Links stehen',right:'Rechts stehen'},
+    fr:{left:'Placez-vous à gauche',right:'Placez-vous à droite'},
+    zh:{left:'站在左边',right:'站在右边'},
+    ja:{left:'左に立つ',right:'右に立つ'}
+  };
+  let lang=localStorage.getItem(languageKey)||cfg.language||'ru',langOpen=false,quitConfirm=false;lightning.setLanguage?.(lang);
   let striveX={state:'disconnected',connected:false,sessionId:null,outgoing:[]},striveXActive=false,gatewaySessionActive=false,gatewayRemainingMs=0,sessionRounds=[],countdownToken=0,striveXDeny='',sessionExpirePending=false;
   let state={phase:gatewayMode?'lobby':'idle',scores:[0,0],names:[...cfg.offline.playerNames],
     remainingMs:cfg.gameDurationSeconds*1000,mode:cfg.defaultGameMode||'classic',
@@ -112,7 +122,7 @@
     lobbyPlayers:[],lobbyMax:2,sessionPlayers:[],
     lobbySelection:LobbyOptions.defaultSelection(cfg.defaultGameMode||'classic',cfg.durationOptionsMinutes||[1,2,3])};
   let lobbyOverlay=null,lobbyStarting=false,lobbyStartDenied='',lobbyOverlayTimer=null,lobbyIdleTimer=null;
-  let queue=null,queueSeen=false,queueTimer=null,queueNote='',queueNoteTimer=null,queueHost=null,queueHtml='',queueWasShown=false;
+  let queue=null,queueSeen=false,queueTimer=null,queueNote='',queueNoteTimer=null,queueHost=null,queueHtml='';
   let assigned={blue:null,orange:null},pendingUid='',pendingPlayer=0;
   let sessionCardUids=[null,null],gatewayUids=[],guestBasic=[false,false],guestSequenceHard=[false,false];
   const runtime={hits:[0,0],next:[cfg.modifiers?.everyHits||30,cfg.modifiers?.everyHits||30],
@@ -123,7 +133,7 @@
   const brand=()=>'<div class="brand">LIGHTNING</div>';
   const language=()=>role==='control'&&!['countdown','game','gameover','results','leaderboard'].includes(state.phase)?`<div class="language-widget ${langOpen?'open':''}">
     ${langOpen?['ru','en','de','fr','zh','ja'].map(code=>`<button data-language="${code}" class="${code===lang?'selected':''}" aria-label="${code}"><span class="flag flag-${code}"></span></button>`).join(''):''}
-    <button class="lang" data-action="lang">🌐</button></div>`:'';
+    <button class="lang" data-action="lang"><span class="flag flag-${lang}"></span></button></div>`:'';
   const exitIcon=()=>`<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M18 5H8v22h10M14 16h15m-5-5 5 5-5 5"/></svg>`;
   const sessionExit=()=>role==='control'?`<button class="btn session-exit" data-action="endSession" title="${T[lang].endSession}" aria-label="${T[lang].endSession}">${exitIcon()}</button>`:'';
   const gameQuit=()=>'';
@@ -141,7 +151,7 @@
   function queueShown(){return role==='control'&&!quitConfirm&&!technicianState.staff&&!technicianState.blocked&&!technicianState.calibration&&(gatewaySessionActive||state.phase==='lobby'&&queue?.state==='reserved')}
   function queueView(){return{lang,state:queue?.state||'none',players:Array.isArray(queue?.players)?queue.players:[],max:queue?.max||2,remainingSec:queue?.expires_at==null?null:Math.max(0,Math.ceil((queue.expires_at-Date.now())/1000)),canOpen:gatewaySessionActive&&queueSeen&&(queue?.state||'none')==='none'}}
   function queueBar(){return queueShown()?LightningLobby.queue({...queueView(),note:queueNote}):''}
-  function queueSync(){queueWasShown=queueShown();if(!queueHost)return;const html=state.phase==='lobby'?'':queueBar(),low=['countdown','game','gameover','results','leaderboard'].includes(state.phase);if(html!==queueHtml){queueHtml=html;queueHost.innerHTML=html}if(queueHost.classList.contains('low')!==low)queueHost.classList.toggle('low',low)}
+  function queueSync(){if(!queueHost)return;const html=state.phase==='lobby'?'':queueBar(),low=['countdown','game','gameover','results','leaderboard'].includes(state.phase);if(html!==queueHtml){queueHtml=html;queueHost.innerHTML=html}if(queueHost.classList.contains('low')!==low)queueHost.classList.toggle('low',low)}
   function queueTick(){if(!queueShown())return;if(state.phase!=='lobby'){queueSync();return}const clock=app.querySelector('.lobby-queue-clock'),next=document.createElement('template');if(!clock)return;next.innerHTML=LightningLobby.queue({...queueView(),note:queueNote});const text=next.content.querySelector('.lobby-queue-clock')?.textContent;if(text!==undefined&&clock.textContent!==text)clock.textContent=text}
   function setQueue(next){queue=next;clearTimeout(queueNoteTimer);queueNoteTimer=null;queueNote='';clearInterval(queueTimer);queueTimer=null;if(role==='control'&&queue?.expires_at!=null)queueTimer=setInterval(queueTick,1000);render()}
   function setQueueNote(reason){clearTimeout(queueNoteTimer);queueNote=reason;queueNoteTimer=setTimeout(()=>{queueNote='';queueNoteTimer=null;render()},5000);render()}
@@ -275,6 +285,19 @@
     return`<div class="touch-keyboard">${rows.map(row=>`<div>${[...row].map(k=>`<button data-key="${k}">${k}</button>`).join('')}</div>`).join('')}
       <div><button class="wide" data-key=" ">␠</button><button class="wide" data-key="backspace">⌫</button></div></div>`;
   }
+  function renderSideTest(){
+    let el=document.getElementById('tech-side');
+    const side=technicianState?.sideTest;
+    if(role!=='player'||!side){if(el)el.remove();return}
+    if(!el){el=document.createElement('div');el.id='tech-side';document.body.append(el)}
+    const p=POSITION_TEXT[lang]||POSITION_TEXT.en;
+    el.className='tech-side-overlay';
+    el.innerHTML=`<span class="tech-side-arrow">${side==='left'?'←':'→'}</span><b>${side==='left'?p.left:p.right}</b>`;
+  }
+  function positionsHtml(modeTitle,count){
+    const p=POSITION_TEXT[lang]||POSITION_TEXT.en;
+    return`<div class="positions-row"><div class="positions-side left"><span class="positions-arrow">←</span><b>${esc(state.names[0])}</b><small>${esc(p.left)}</small></div><div class="positions-center"><h1>${modeTitle}</h1>${count!==undefined?`<div class="positions-count">${count}</div>`:''}</div><div class="positions-side right"><b>${esc(state.names[1])}</b><span class="positions-arrow">→</span><small>${esc(p.right)}</small></div></div>`;
+  }
   function render(){preview?.update(state);if(role==='control')queueSync();
     const t=T[lang],setup=['lobby','menu','assignBlue','assignOrange','scanP1','scanP2','namePlayer','modes','difficulty','variant','duration','records'];
     if(role==='player'&&setup.includes(state.phase)){app.innerHTML=`<section class="screen">${brand()}</section>`;return}
@@ -290,8 +313,8 @@
     else if(state.phase==='variant')app.innerHTML=`<section class="screen"><h1>${t.chooseVariant}</h1><div class="difficulty-grid"><button class="btn" data-variant="fill">${t.fillField}</button><button class="btn orange" data-variant="score">${t.timeAttack}</button></div><button class="btn back" data-action="modes">${t.back}</button>${language()}${sessionExit()}</section>`;
     else if(state.phase==='duration')app.innerHTML=`<section class="screen"><h1>${t.chooseTime}</h1><div class="duration-grid">${cfg.durationOptionsMinutes.map(n=>`<button class="btn duration ${n%2===0?'orange':''}" data-duration="${n}">${n}<small>${t.minute}</small></button>`).join('')}</div><button class="btn back" data-action="${['colorMatch','colorSequence','catchColor','intersection','pong'].includes(state.mode)?'difficulty':'modes'}">${t.back}</button>${language()}${sessionExit()}</section>`;
     else if(state.phase==='records'||state.phase==='leaderboard')app.innerHTML=leaderboardHtml(state.phase==='records');
-    else if(role==='player'&&state.phase==='ready')app.innerHTML=`<section class="screen player-prestart">${brand()}<h1>${t.modes[state.mode][0]}</h1></section>`;
-    else if(role==='player'&&state.phase==='countdown')app.innerHTML=`<section class="screen player-prestart">${brand()}<h1>${t.modes[state.mode][0]}</h1><div class="overlay">${state.countdown}</div></section>`;
+    else if(role==='player'&&state.phase==='ready')app.innerHTML=`<section class="screen player-prestart positions-screen">${brand()}${positionsHtml(t.modes[state.mode][0])}</section>`;
+    else if(role==='player'&&state.phase==='countdown')app.innerHTML=`<section class="screen player-prestart positions-screen">${brand()}${positionsHtml(t.modes[state.mode][0],state.countdown)}</section>`;
     else if(state.phase==='ready')app.innerHTML=`<section class="screen">${brand()}<div class="subtitle">${t.press}</div>${language()}${sessionExit()}${gameQuit()}${quitModal()}</section>`;
     else if(state.phase==='countdown')app.innerHTML=`<section class="screen">${brand()}<div class="overlay">${state.countdown}</div>${language()}</section>`;
     else if(state.phase==='game'){const gameSec=Math.max(0,Math.ceil(state.remainingMs/1000)),gameClock=`${String(gameSec/60|0).padStart(2,'0')}:${String(gameSec%60).padStart(2,'0')}`,sessionClock=gameClock,round=Math.max(0,Math.ceil((state.roundRemainingMs||0)/1000)),colorMode=['colorMatch','colorSequence'].includes(state.mode),matchShowing=state.mode==='colorMatch'&&state.playerColorStage.some(x=>x==='show'||x==='fade'),colorText=state.mode==='colorMatch'?(matchShowing?t.showPattern:t.enterPattern):(state.colorStage==='show'?t.showPattern:t.repeatSequence),showRoundTimer=state.mode==='colorSequence'||matchShowing;if(role==='control')app.innerHTML=`<section class="screen control-game">${brand()}<div class="control-game-status"><div class="control-game-timer">${sessionClock}</div><div class="control-game-mode">${t.modes[state.mode][0]}</div></div>${gameQuit()}${quitModal()}</section>`;else app.innerHTML=`<section class="screen">${brand()}<div class="hud">${scoreCard(0)}<div class="center"><div class="timer">${gameClock}</div>${state.mode==='paint'?`<div class="round-timer">${t.round} ${state.advanced.paintRound||1}/5</div>`:''}${colorMode?`<div class="round-timer">${colorText}${showRoundTimer&&round?`: ${round} ${t.seconds}`:''}</div>${state.mode==='colorSequence'?colorPattern():''}`:''}<div class="mode-name">${t.modes[state.mode][0]}</div></div>${scoreCard(1)}</div></section>`}
@@ -299,14 +322,17 @@
     else if(state.phase==='strivexDenied')app.innerHTML=`<section class="screen">${brand()}<div class="overlay">${esc(striveXDeny)}</div>${language()}</section>`;
     else if(state.phase==='results'){const w=state.scores[0]===state.scores[1]?t.draw:`${t.winner}: ${esc(state.names[state.scores[0]>state.scores[1]?0:1])}`;app.innerHTML=`<section class="screen result-screen">${brand()}<h1>${t.results}</h1><div class="results"><div class="result"><span>${esc(state.names[0])}</span><b>${state.scores[0]}</b></div><div class="result p2"><span>${esc(state.names[1])}</span><b>${state.scores[1]}</b></div></div><h1>${w}</h1>${language()}</section>`}
     if(role==='control'&&cfg.strivex?.developmentMode){const log=(striveX.outgoing||[]).slice(-6);if(!cfg.interfaceTestMode)app.insertAdjacentHTML('beforeend',`<aside class="strivex-panel ${striveX.connected?'online':'offline'}"><b>StriveX: ${esc(striveX.state)}</b><small>${esc(striveX.sessionId||striveX.lastSessionId||'no session')}</small>${striveXDeny?`<strong>${esc(striveXDeny)}</strong>`:''}${cfg.strivex.developmentMode?`<button data-strivex="start">Simulate START</button><button data-strivex="result">RESULT</button><button data-strivex="failed">FAILED</button><button data-strivex="timeout">TIMEOUT</button><pre>${esc(log.join('\n'))}</pre>`:''}</aside>`)}
+    renderSideTest();
   }
   function syncSessionTimeout(){
     clearTimeout(sessionIdleTimer);
     const waiting=['modes','help','difficulty','variant','duration','ready'];
     if(role==='control'&&!gatewaySessionActive&&waiting.includes(state.phase))sessionIdleTimer=setTimeout(endSession,cfg.sessionIdleTimeoutMs||300000);
   }
-  function publish(){syncSessionTimeout();render();lightning.publishState({...state,lang})}
+  function publish(){if(pendingLanguage&&T[pendingLanguage]){lang=pendingLanguage;localStorage.setItem(languageKey,lang);pendingLanguage=null}syncSessionTimeout();render();lightning.publishState({...state,lang})}
   const serial=command=>lightning.serial(command);
+  const idleColors=()=>{serial('MODE IDLE')};
+  const resultColors=()=>{const a=state.scores[0],b=state.scores[1],green='3'.repeat(16),red='1'.repeat(16),yellow='4'.repeat(16);serial(`COLORS2 ${a===b?yellow:a>b?green:red} ${a===b?yellow:a>b?red:green}`)};
   if(cfg.interfaceTestMode)preview=new LightningPreview(role,previewAction,T[lang].modes);
   window.addEventListener('resize',render);
   if(role==='player'){lightning.onState(s=>{state=s;lang=s.lang||lang;render()});render();return}
@@ -318,7 +344,7 @@
   }
   const engine=new GameEngine(cfg,{onLights:sendLeds});
   const colorEngine=new ColorGameEngine();
-  const advancedEngine=new AdvancedGameEngine();
+  const advancedEngine=new AdvancedGameEngine(Math.random,cfg.advancedModes?.intersection);
   let gameRaf,roundTimer,phaseTimer,bonusTimer,sessionIdleTimer,accept=false,colorTimers=[],colorRoundToken=0,colorPlayerToken=[0,0],advancedLastFrame=0;
   function clearColorTimers(){colorRoundToken++;for(const timer of colorTimers)clearTimeout(timer);colorTimers=[]}
   function clearTimers(){countdownToken++;cancelAnimationFrame(gameRaf);clearTimeout(roundTimer);clearTimeout(phaseTimer);clearTimeout(bonusTimer);clearColorTimers()}
@@ -343,8 +369,8 @@
     localStorage.setItem('lightning.controllers',JSON.stringify(physical));
     snapshot();return true;
   }
-  function reset(){clearTimers();sessionExpirePending=false;quitConfirm=false;engine.reset();advancedEngine.reset();state={...state,phase:gatewayMode?'lobby':'idle',scores:[0,0],boost:[false,false],power:[0,0],powerVisible:true,colorStage:'',colorTarget:[],playerColorTarget:[[],[]],playerColorStage:['',''],colorInput:[[],[]],roundRemainingMs:0,advanced:{},remainingMs:state.durationMinutes*60000,lobbyPlayers:[],sessionPlayers:[],lobbySelection:LobbyOptions.defaultSelection(cfg.defaultGameMode||'classic',cfg.durationOptionsMinutes||[1,2,3])};publish();serial('MODE IDLE');audio?.setGameDuck(false,0);audio?.crossfade('menu')}
-  function returnToModes(){clearTimers();engine.reset();advancedEngine.reset();state={...state,phase:gatewayMode&&gatewaySessionActive?'lobby':'modes',scores:[0,0],boost:[false,false],power:[0,0],powerVisible:true,colorStage:'',colorTarget:[],playerColorTarget:[[],[]],playerColorStage:['',''],colorInput:[[],[]],roundRemainingMs:0,advanced:{},remainingMs:state.durationMinutes*60000};publish();serial('MODE IDLE');audio?.setGameDuck(false,0);audio?.crossfade('menu')}
+  function reset(){clearTimers();sessionExpirePending=false;quitConfirm=false;engine.reset();advancedEngine.reset();state={...state,phase:gatewayMode?'lobby':'idle',scores:[0,0],boost:[false,false],power:[0,0],powerVisible:true,colorStage:'',colorTarget:[],playerColorTarget:[[],[]],playerColorStage:['',''],colorInput:[[],[]],roundRemainingMs:0,advanced:{},remainingMs:state.durationMinutes*60000,lobbyPlayers:[],sessionPlayers:[],lobbySelection:LobbyOptions.defaultSelection(cfg.defaultGameMode||'classic',cfg.durationOptionsMinutes||[1,2,3])};publish();idleColors();audio?.setGameDuck(false,0);audio?.crossfade('menu')}
+  function returnToModes(){clearTimers();engine.reset();advancedEngine.reset();state={...state,phase:gatewayMode&&gatewaySessionActive?'lobby':'modes',scores:[0,0],boost:[false,false],power:[0,0],powerVisible:true,colorStage:'',colorTarget:[],playerColorTarget:[[],[]],playerColorStage:['',''],colorInput:[[],[]],roundRemainingMs:0,advanced:{},remainingMs:state.durationMinutes*60000};publish();idleColors();audio?.setGameDuck(false,0);audio?.crossfade('menu')}
   function abortGame(){quitConfirm=false;if(gatewaySessionActive){returnToModes();snapshot();return}const external=striveXActive;if(external){lightning.striveXFinal({type:'failed',meta:{fail_reason:'cancelled',mode:state.mode}});striveXActive=false}(external?reset:returnToModes)();snapshot()}
   function sessionScore(){return sessionRounds.reduce((best,round)=>Math.max(best,Number(round.score)||0),0)}
   function addSessionRound(status='completed'){sessionRounds.push({mode:state.mode,difficulty:LobbyOptions.modeOptions(state.mode,cfg.durationOptionsMinutes||[1,2,3]).difficulties.length?state.difficulty:null,variant:state.mode==='catchColor'?state.variant:null,durationMinutes:state.durationMinutes,scores:[...state.scores],score:Math.max(...state.scores),status,finished_at:new Date().toISOString()})}
@@ -490,7 +516,7 @@
     }
   }
   const advancedModes=new Set(['paint','catchColor','intersection','pong']);
-  function sendPaint(){serial(`OWNERS ${advancedEngine.paintOwners.map(x=>x<0?0:x+1).join('')}`)}
+  function sendPaint(){const owners=advancedEngine.paintOwners.map(x=>x<0?0:x+1),code=v=>v===1?'2':v===2?'4':'0',blue=owners.map(code),orange=Array(16).fill('0');for(let i=0;i<16;i++)orange[15-i]=code(owners[i]);serial(`COLORS2 ${blue.join('')} ${orange.join('')}`)}
   function sendCatches(){
     const targets=advancedEngine.catchTargets;if(!targets[0]||!targets[1])return;const now=performance.now();
     for(let player=0;player<2;player++){const current=advancedEngine.catchColorAt(player,now);targets[player].phase=CATCH_COLORS.indexOf(current);targets[player].startedAt=now}
@@ -596,7 +622,7 @@
     for(let p=0;p<2;p++)if(sessionCardUids[p]&&db[sessionCardUids[p]])db[sessionCardUids[p]].hardUnlocks={...(db[sessionCardUids[p]].hardUnlocks||{}),[state.mode]:true};
     saveCards(db);
   }
-  function finish(cause='completed'){if(state.phase!=='game')return;const external=striveXActive,gatewayRound=gatewaySessionActive;clearTimers();runtime.boostToken[0]++;runtime.boostToken[1]++;runtime.powerToken++;state.boost=[false,false];state.power=[0,0];if(!['colorMatch','colorSequence',...advancedModes].includes(state.mode))state.scores=engine.finish().scores;else if(advancedModes.has(state.mode))state.scores=[...advancedEngine.scores];if(external){if(cause==='timeout')lightning.striveXFinal({type:'timeout'});else lightning.striveXFinal({type:'result',number:Math.max(...state.scores),meta:{scores:state.scores,winner:state.scores[0]===state.scores[1]?'draw':state.scores[0]>state.scores[1]?'blue':'orange',mode:state.mode,difficulty:state.difficulty,rounds:state.mode==='paint'?advancedEngine.paintRound:engine.round}});striveXActive=false}if(gatewayRound)addSessionRound('completed');completeBasicProfiles();completeSequenceHard();completeAdvancedHard();save();audio?.crossfade('end');const afterLeaderboard=external?reset:(gatewayRound?()=>finishGatewaySession(sessionExpirePending?'timeout':'completed',sessionExpirePending?'paid_time_expired':'round_complete'):returnToModes);setPhase('gameover');phaseTimer=setTimeout(()=>{setPhase('results');phaseTimer=setTimeout(()=>{setPhase('leaderboard');phaseTimer=setTimeout(afterLeaderboard,cfg.leaderboardSeconds*1000)},cfg.resultSeconds*1000)},cfg.gameOverSeconds*1000)}
+  function finish(cause='completed'){if(state.phase!=='game')return;const external=striveXActive,gatewayRound=gatewaySessionActive;clearTimers();runtime.boostToken[0]++;runtime.boostToken[1]++;runtime.powerToken++;state.boost=[false,false];state.power=[0,0];if(!['colorMatch','colorSequence',...advancedModes].includes(state.mode))state.scores=engine.finish().scores;else if(advancedModes.has(state.mode))state.scores=[...advancedEngine.scores];if(external){if(cause==='timeout')lightning.striveXFinal({type:'timeout'});else lightning.striveXFinal({type:'result',number:Math.max(...state.scores),meta:{scores:state.scores,winner:state.scores[0]===state.scores[1]?'draw':state.scores[0]>state.scores[1]?'blue':'orange',mode:state.mode,difficulty:state.difficulty,rounds:state.mode==='paint'?advancedEngine.paintRound:engine.round}});striveXActive=false}if(gatewayRound)addSessionRound('completed');completeBasicProfiles();completeSequenceHard();completeAdvancedHard();save();audio?.crossfade('end');const afterLeaderboard=external?reset:(gatewayRound?()=>finishGatewaySession(sessionExpirePending?'timeout':'completed',sessionExpirePending?'paid_time_expired':'round_complete'):returnToModes);setPhase('gameover');resultColors();phaseTimer=setTimeout(()=>{setPhase('results');phaseTimer=setTimeout(()=>{setPhase('leaderboard');phaseTimer=setTimeout(afterLeaderboard,cfg.leaderboardSeconds*1000)},cfg.resultSeconds*1000)},cfg.gameOverSeconds*1000)}
   function handleCard(uid){
     uid=uid.trim().toUpperCase();if(!uid)return;
     if((cfg.rfid.adminCardUids||[]).map(String).map(x=>x.toUpperCase()).includes(uid)){saveCards({});localStorage.setItem(storagePrefix+'.rfid.lastReset',localDay(new Date()));state.phase='menu';publish();return}
@@ -621,12 +647,13 @@
   app.addEventListener('click',e=>{
     if(technicianState.staff||technicianState.blocked)return;
     const qa=e.target.closest('[data-action]')?.dataset.action;if(QUEUE_ACTIONS[qa]){queueAction(qa);return}
+    if(langOpen&&!e.target.closest('.language-widget')){langOpen=false;render();return}
     const demoCode=e.target.closest('[data-demo-code]')?.dataset.demoCode;if(demoCode&&cfg.interfaceTestMode){lightning.striveXLobby({type:'demo-tap',code:demoCode});return}
     if(state.phase==='lobby'&&role==='control'&&handleLobbyClick(e))return;
     const action=e.target.closest('[data-action]')?.dataset.action,mode=e.target.closest('[data-mode]')?.dataset.mode,help=e.target.closest('[data-help]')?.dataset.help,difficulty=e.target.closest('[data-difficulty]')?.dataset.difficulty,variant=e.target.closest('[data-variant]')?.dataset.variant,languageCode=e.target.closest('[data-language]')?.dataset.language,key=e.target.closest('[data-key]')?.dataset.key,duration=Number(e.target.closest('[data-duration]')?.dataset.duration),sx=e.target.closest('[data-strivex]')?.dataset.strivex;
     if(sx){if(sx==='start')lightning.simulateStriveX({type:'start'});else if(gatewaySessionActive)finishGatewaySession(sx==='timeout'?'timeout':sx==='failed'?'failed':'completed',`simulated_${sx}`);else{if(sx==='result')lightning.simulateStriveX({type:'result',number:Math.max(...state.scores)});else lightning.simulateStriveX({type:sx});striveXActive=false;reset()}return}
     if(action==='menu'){state.phase='menu';audio?.crossfade('menu');publish()}if(action==='play'){sessionCardUids=[null,null];state.playerBasic=[...guestBasic];state.sequenceHard=[...guestSequenceHard];if(autoAssignControllers())afterControllers();else{assigned={blue:null,orange:null};state.phase='assignBlue';publish();snapshot()}}
-    if(action==='records'){state.phase='records';publish()}if(action==='back'){state.phase=gatewaySessionActive?'lobby':'menu';publish()}if(action==='modes'||action==='helpBack'){state.phase='modes';publish()}if(action==='variantBack'){state.phase='variant';publish()}if(action==='difficulty'){state.phase='difficulty';publish()}if(action==='lang'){langOpen=!langOpen;render()}if(languageCode&&T[languageCode]){lang=languageCode;langOpen=false;localStorage.setItem(languageKey,lang);publish()}
+    if(action==='records'){state.phase='records';publish()}if(action==='back'){state.phase=gatewaySessionActive?'lobby':'menu';publish()}if(action==='modes'||action==='helpBack'){state.phase='modes';publish()}if(action==='variantBack'){state.phase='variant';publish()}if(action==='difficulty'){state.phase='difficulty';publish()}if(action==='lang'){langOpen=!langOpen;render()}if(languageCode&&T[languageCode]){lang=languageCode;langOpen=false;localStorage.setItem(languageKey,lang);lightning.setLanguage?.(lang);publish()}
     if(key!==undefined&&state.phase==='namePlayer'){const input=document.getElementById('playerName');if(input){if(key==='backspace')input.value=input.value.slice(0,-1);else if(input.value.length<24)input.value+=key;input.focus()}return}
     if(action==='saveName'){const input=document.getElementById('playerName'),name=input?.value.trim();if(name){const p=pendingPlayer;state.names[p]=name;if(pendingUid){const db=cards();db[pendingUid]={name,basicCompleted:false,sequenceHardCompleted:false,updatedAt:new Date().toISOString()};saveCards(db);sessionCardUids[p]=pendingUid;state.playerBasic[p]=false;state.sequenceHard[p]=false}else{sessionCardUids[p]=null;state.playerBasic[p]=guestBasic[p];state.sequenceHard[p]=guestSequenceHard[p]}continueAfterManualName(p)}}
     if(action==='endSession'){endSession();return}
@@ -642,5 +669,5 @@
   let ledWasConnected=false;lightning.onSerialStatus(s=>{const connected=!!s?.connected;if((striveXActive||gatewaySessionActive)&&ledWasConnected&&!connected){if(gatewaySessionActive)finishGatewaySession('failed','LED controller disconnected');else{lightning.striveXFinal({type:'error',message:'LED controller disconnected'});striveXActive=false;reset()}}ledWasConnected=connected});
   window.addEventListener('gamepaddisconnected',e=>{if((striveXActive||gatewaySessionActive)&&(e.gamepad.index===assigned.blue||e.gamepad.index===assigned.orange)){if(gatewaySessionActive)finishGatewaySession('failed','USB controller disconnected');else{lightning.striveXFinal({type:'error',message:'USB controller disconnected'});striveXActive=false;reset()}}});
   window.addEventListener('error',e=>{if(gatewaySessionActive)finishGatewaySession('failed',String(e.message||'application error').slice(0,120));else if(striveXActive){lightning.striveXFinal({type:'error',message:String(e.message||'application error').slice(0,120)});striveXActive=false;reset()}});
-  window.addEventListener('gamepadconnected',snapshot);requestAnimationFrame(poll);render();publish();
+  window.addEventListener('gamepadconnected',snapshot);requestAnimationFrame(poll);appReady=true;idleColors();render();publish();
 })();

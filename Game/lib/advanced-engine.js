@@ -2,8 +2,9 @@ const FIELD_SIZE = 16;
 const CATCH_COLORS = ['orange', 'blue', 'green', 'pink'];
 
 class AdvancedGameEngine {
-  constructor(random = Math.random) {
+  constructor(random = Math.random, intersectionSpeeds = null) {
     this.random = random;
+    this.intersectionSpeedsConfig = intersectionSpeeds || null;
     this.reset();
   }
 
@@ -108,7 +109,11 @@ class AdvancedGameEngine {
   }
 
   intersectionSpeeds(difficulty) {
-    return ({ easy: [1500, 3000], medium: [1000, 2000], hard: [1000, 1500] })[difficulty] || [1500, 3000];
+    const configured = this.intersectionSpeedsConfig?.[difficulty];
+    if (Array.isArray(configured) && configured.length === 2 && configured.every(n => Number.isFinite(Number(n)) && Number(n) > 0)) {
+      return configured.map(Number);
+    }
+    return ({ easy: [2500, 5000], medium: [1700, 3500], hard: [1700, 2600] })[difficulty] || [2500, 5000];
   }
 
   randomTravelMs(difficulty) {

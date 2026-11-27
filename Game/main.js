@@ -30,10 +30,15 @@ function createWindow(display,page,c){
     else if(input.key==='Enter'&&bracelet){striveXSession?.tap?.(bracelet);bracelet='';event.preventDefault()}
     else if(input.key==='Backspace')bracelet=bracelet.slice(0,-1);else if(input.key==='Escape')bracelet='';
   });if(page==='control.html')w.webContents.on('did-start-loading',()=>{lastState=null;striveXSession?.resetPreview?.()})}
-  w.webContents.on('did-finish-load',()=>{if(page==='player.html'&&lastState)w.webContents.send('state-update',lastState);w.webContents.send('tech-state',technician.snapshot())});
+  w.webContents.on('did-finish-load',()=>{if(page==='player.html'&&lastState&&!w.isDestroyed())w.webContents.send('state-update',lastState);if(technician&&!w.isDestroyed())w.webContents.send('tech-state',technician.snapshot())});
+  w.on('closed',()=>{
+    const sibling=w===controlWindow?playerWindow:w===playerWindow?controlWindow:null;
+    if(w===controlWindow)controlWindow=null;if(w===playerWindow)playerWindow=null;
+    if(sibling&&!sibling.isDestroyed())sibling.close();
+  });
   if(designMode)w.on('close',()=>setImmediate(()=>app.quit()));w.loadFile(path.join(__dirname,'public',page));return w;
 }
-function emit(channel,payload){controlWindow?.webContents.send(channel,payload)}
+function emit(channel,payload){if(controlWindow&&!controlWindow.isDestroyed())controlWindow.webContents.send(channel,payload)}
 function log(item){const entry={time:new Date().toISOString(),...item};striveXLog.push(entry);if(striveXLog.length>300)striveXLog.shift();console.log('[StriveX]',JSON.stringify(entry));emit('strivex-log',entry)}
 function webSocketSnapshot(){return{...(striveXSession?.snapshot()||{transport:'websocket',connected:false,state:'disconnected'}),queue:lastQueue,enabled:runtimeConfig.strivex.enabled,developmentMode:runtimeConfig.strivex.developmentMode,log:[...striveXLog]}}
 function setupWebSocket(c){
@@ -63,26 +68,29 @@ async function configurePort(port){
   bridge=new SerialBridge({...runtimeConfig.serial,enabled:port!=='off',port},s=>{
     const changed=technician.led.connected!==s.connected;
     technician.ledStatus(s);emit('serial-status',s);
-    if(s.connected&&(changed||s.message?.includes('READY')))bridge.send(technician.calibration?`CAL ${technician.calibration.channel+1}`:technician.staff||technician.blocked?'CLEAR':'MODE IDLE');
+    if(s.connected&&(changed||s.message?.includes('READY'))){bridge.send(`FLIP ${technician.settings.ledFlip?1:0}`);bridge.send(technician.calibration?`CAL ${technician.calibration.channel+1}`:technician.staff||technician.blocked?'CLEAR':'MODE IDLE')}
   });await bridge.start();
 }
 app.whenReady().then(async()=>{
   runtimeConfig=config();technician=new Technician({file:path.join(app.getPath('userData'),'technician-settings.json'),port:runtimeConfig.serial.enabled===false?'off':runtimeConfig.serial.port||'auto'});
-  technician.on('change',s=>{for(const w of[controlWindow,playerWindow])w?.webContents.send('tech-state',s)});
-  technician.on('enter',()=>emit('technician-enter',{}));
+  technician.on('change',s=>{for(const w of[controlWindow,playerWindow])if(w&&!w.isDestroyed())w.webContents.send('tech-state',s)});
+  technician.on('enter',()=>{emit('technician-enter',{});refreshPorts()});
   technician.on('calibrate',channel=>bridge?.send(channel<0?(technician.staff||technician.blocked?'CLEAR':'MODE IDLE'):`CAL ${channel+1}`));
   technician.on('pulse',slot=>bridge?.send(`CAL ${slot+1}`));
   technician.on('hit',(player,pos)=>emit('mapped-hit',{player,pos}));
   technician.on('ports',refreshPorts);
+  technician.on('flip',value=>bridge?.send(`FLIP ${value?1:0}`));
+  technician.on('side-test',side=>{if(!bridge)return;if(side==='left')bridge.send('SIDE L');else if(side==='right')bridge.send('SIDE R');else bridge.send(technician.staff||technician.blocked?'CLEAR':'MODE IDLE')});
   technician.on('port',port=>{portChange=portChange.then(()=>configurePort(port)).catch(error=>{technician.error=error.message;technician.publish()})});
   technician.on('gateway-command',action=>{if(!striveXSession?.technicianCommand(action))throw Error('Нет связи с Gateway')});
   const d=displays(runtimeConfig);setupStriveX(runtimeConfig);
   ipcMain.handle('get-config',()=>runtimeConfig);
-  ipcMain.on('state-update',(e,s)=>{if(e.sender===controlWindow?.webContents){lastState=s;playerWindow?.webContents.send('state-update',s)}});
+  ipcMain.on('state-update',(e,s)=>{if(e.sender===controlWindow?.webContents){lastState=s;if(playerWindow&&!playerWindow.isDestroyed())playerWindow.webContents.send('state-update',s)}});
   ipcMain.on('serial-command',(e,x)=>{if(e.sender===controlWindow?.webContents&&!technician.staff&&!technician.blocked)bridge?.send(x)});
   ipcMain.handle('tech-snapshot',()=>technician.snapshot());
   ipcMain.handle('tech-command',(e,x)=>{if(e.sender!==controlWindow?.webContents)return technician.snapshot();try{return technician.command(x)}catch(error){technician.error=error.message;technician.publish();return technician.snapshot()}});
   ipcMain.on('gamepad-frame',(e,x)=>{if(e.sender!==controlWindow?.webContents)return;try{technician.input(x)}catch(error){technician.error=error.message;technician.publish()}});
+  ipcMain.on('set-language',(e,language)=>{if(e.sender!==controlWindow?.webContents)return;try{technician.save({language:String(language||'')});technician.publish()}catch(error){technician.error=error.message;technician.publish()}});
   controlWindow=createWindow(d.control,'control.html',runtimeConfig);playerWindow=createWindow(d.player,'player.html',runtimeConfig);
   controlWindow.webContents.once('did-finish-load',()=>emit('strivex-status',runtimeConfig.strivex.transport==='websocket'?webSocketSnapshot():striveXProtocol.snapshot()));
   if(designMode)stopDesignWatch=require('./lib/design-mode').watchDesign(__dirname,()=>[controlWindow,playerWindow]);await configurePort(technician.settings.ledPort);await refreshPorts();

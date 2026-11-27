@@ -16,15 +16,14 @@ const pageGlobals = {
   CATCH_COLORS: 'readonly',
   LightningAudio: 'readonly',
   LobbyOptions: 'readonly',
-  StrivexCabinet: 'readonly',
-  SessionRecords: 'readonly',
   LightningLobby: 'readonly',
   SessionPoints: 'readonly',
   ScanRoute: 'readonly',
+  StrivexCabinet: 'readonly',
+  SessionRecords: 'readonly',
 };
 
 export default defineConfig([
-  // public/vendor/ is the customer's avatar renderer, kept byte-for-byte.
   { ignores: ['dist/', 'node_modules/', 'arduino/', 'public/vendor/'] },
   js.configs.recommended,
   { rules: { 'no-empty': ['error', { allowEmptyCatch: true }] } },

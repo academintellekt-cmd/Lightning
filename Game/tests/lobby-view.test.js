@@ -62,7 +62,7 @@ html=L.html(view({session:true}));
 assert(html.includes('data-action="records"')&&html.includes('Рекорды'),'session shows Records next to Finish');
 html=L.html(view({overlay:{type:'rules',mode:'duel'}}));
 assert(html.includes('<ol><li>Загорается одна общая кнопка.</li>'),'rules window lists numbered steps');
-assert(!L.html(view({lang:'de',overlay:{type:'rules',mode:'duel'}})).includes('<ol>'),'languages without steps keep the one-line rules');
+assert(L.html(view({lang:'de',overlay:{type:'rules',mode:'duel'}})).includes('<ol><li>Eine gemeinsame Taste leuchtet auf.</li>'),'all languages list translated steps');
 {const app=require('fs').readFileSync(require('path').join(__dirname,'..','public','app.js'),'utf8');assert(app.includes("if(role==='control'&&cfg.strivex?.developmentMode){const log="),'StriveX status box only in development mode')}
 // Lobby profile window.
 {
