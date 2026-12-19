@@ -20,7 +20,7 @@
   "advancedModes":{
     "paint":{"rounds":5,"roundSeconds":30},
     "catchColor":{"easy":300,"medium":250,"hard":200,"veryHard":200},
-    "intersection":{"hysteresisMs":500,"easy":[1500,3000],"medium":[1000,2000],"hard":[1000,1500]},
+    "intersection":{"hysteresisMs":500,"easy":[2500,5000],"medium":[1700,3500],"hard":[1700,2600]},
     "pong":{"hysteresisMs":200,"attackMs":50,"easy":3000,"medium":2000,"hard":1500,"veryHard":1500}
   },
   "audio":{

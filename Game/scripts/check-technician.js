@@ -40,19 +40,24 @@ app.whenReady().then(async()=>{try{
   await until(()=>latest.phase==='game','test game');await scan('777',player);
   await until(async()=>(await snapshot()).staff&&latest.phase==='lobby','technician interrupts game');
   assert.equal(await run('document.querySelectorAll(".tech-slot").length'),32);
-  await run(`document.querySelector('[data-port]').value='COM99';true`);await click('[data-tech="port"]');
+  await run(`document.querySelector('[data-tech-lang-toggle]').click();document.querySelector('[data-tech-language="en"]').click();true`);
+  await until(()=>run(`document.querySelector('.tech-header h1').textContent==='Technician mode'`),'English technician panel');
+  await run(`document.querySelector('[data-tech-lang-toggle]').click();document.querySelector('[data-tech-language="ru"]').click();true`);
+  await until(()=>run(`document.querySelector('.tech-header h1').textContent==='Режим техника'`),'Russian technician panel');
+  await run(`(()=>{const s=document.querySelector('[data-port]');const o=document.createElement('option');o.value='COM99';o.textContent=o.value;s.append(o);s.value=o.value;return true})()`);await click('[data-tech="port"]');
   await until(async()=>(await snapshot()).led.path==='COM99'&&(await snapshot()).led.connected,'COM port');
   await capture('settings-portrait',control);await capture('settings-landscape',player);
   await click('[data-tech="calibrate"]');assert.equal(commands.at(-1),'CAL 1');
   for(let i=0;i<32;i++){
-    await input(i,true);assert.equal((await snapshot()).calibration.channel,i,'must wait for release');
-    if(i===0){await pause(150);assert.equal((await snapshot()).calibration.channel,0);await capture('calibration',control)}
-    await input(i,false);
-    assert.equal((await snapshot()).calibration?.channel??32,i+1);
+    const raw=i<16?i:47-i;
+    await input(raw,true);
+    if(i<31)assert.equal((await snapshot()).calibration.channel,i+1,'the first new button advances the wizard');
+    if(i===0)await capture('calibration',control);
+    await input(raw,false);
     if(i<31)assert.equal(commands.at(-1),`CAL ${i+2}`);
   }
   assert.equal((await snapshot()).settings.buttons.length,32);
-  await input(31,true);await input(31,false);assert.equal((await snapshot()).counters[31],1);
+  await input(31,true);await input(31,false);assert.equal((await snapshot()).counters[16],1);
   await click('[data-tech="test"][data-slot="31"]');assert.equal(commands.at(-1),'CAL 32');
   await click('[data-tech="close"]');await until(()=>run('document.querySelector(".technician-root").hidden'),'closed');
   await scan('777');await until(()=>run('!!document.querySelector(".tech-screen")'),'reopened');
@@ -62,7 +67,7 @@ app.whenReady().then(async()=>{try{
   await click('[data-demo-code="111"]');await click('[data-demo-code="222"]');await click('[data-lobby-start]');await until(()=>latest.phase==='game','game after calibration');
   for(const p of[0,1]){
     const lights=commands.filter(c=>c.startsWith('LEDS ')).at(-1).split(' '),mask=parseInt(lights[p+1],16),position=Array.from({length:16},(_,i)=>i).find(i=>mask&(1<<i)),before=latest.scores[p];
-    assert.notEqual(position,undefined);const slot=p*16+position;await input(slot,true);await input(slot,false);assert.equal(latest.scores[p],before+1,'calibrated input must score for its LED player');
+    assert.notEqual(position,undefined);const slot=p*16+(p?15-position:position);await input(slot,true);await input(slot,false);assert.equal(latest.scores[p],before+1,'calibrated input must score for its LED player');
   }
   assert.equal(errors.length,0,errors.join('\n'));console.log('Electron UI passed: bracelets, technician entry, COM, 32 press/release bindings, counters, block/unblock and game restart. Screenshots: '+out);clearTimeout(timeout);control.destroy();player.destroy();app.exit(0);
 }catch(error){console.error(error,errors);clearTimeout(timeout);app.exit(1)}});

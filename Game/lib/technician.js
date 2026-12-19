@@ -1,31 +1,44 @@
 const fs=require('fs'),path=require('path'),{EventEmitter}=require('events');
 const{validKey}=require('./gamepad-input');
+// The second 16-button half is mounted mirrored. The serial bridge reverses
+// only the physical LED positions; game/input slots stay logical (1-32).
+const mirrorSlot=slot=>slot>=16&&slot<32?47-slot:slot;
 class Technician extends EventEmitter{
   constructor({file,port='auto'}={}){
-    super();this.file=file;this.settings={ledPort:port,buttons:null};this.staff=null;this.blocked=false;this.calibration=null;this.error='';this.ports=[];this.led={connected:false};this.counters=Array(32).fill(0);this.active=[];this.devices=[];this.initialized=false;
-    if(file&&fs.existsSync(file))try{const saved=JSON.parse(fs.readFileSync(file,'utf8'));this.validate(saved);this.settings=saved}catch{this.error='Не удалось прочитать настройки. Выполните калибровку заново.'}
+    super();this.file=file;this.settings={ledPort:port,buttons:null,language:'ru',mappingVersion:2,ledFlip:false};this.staff=null;this.blocked=false;this.calibration=null;this.error='';this.ports=[];this.led={connected:false};this.counters=Array(32).fill(0);this.active=[];this.devices=[];this.initialized=false;this.sideTest=null;
+    if(file&&fs.existsSync(file))try{
+      const saved=JSON.parse(fs.readFileSync(file,'utf8'));saved.language=saved.language||'ru';saved.ledFlip=saved.ledFlip===true;this.validate(saved);this.settings={...this.settings,...saved};
+      // Files written by the interim builds stored the second half by physical
+      // slot. Convert them once to the logical order used by the game and UI.
+      if(Array.isArray(saved.buttons)&&saved.mappingVersion!==2){
+        const old=saved.buttons;this.settings.buttons=old.map((_,i)=>old[mirrorSlot(i)]);this.settings.mappingVersion=2;
+        try{this.save({mappingVersion:2})}catch{this.error='SETTINGS_INVALID'}
+      }
+    }catch{this.error='SETTINGS_INVALID'}
   }
   validate(s){
-    if(!/^(off|auto|COM[1-9]\d*)$/i.test(s.ledPort))throw Error('Некорректный COM-порт');
-    if(s.buttons!==null&&(!Array.isArray(s.buttons)||s.buttons.length!==32||new Set(s.buttons).size!==32||s.buttons.some(k=>!validKey(k))))throw Error('Некорректные привязки кнопок');
+    if(!/^(off|auto|COM[1-9]\d*)$/i.test(s.ledPort))throw Error('INVALID_PORT');
+    if(s.buttons!==null&&(!Array.isArray(s.buttons)||s.buttons.length!==32||new Set(s.buttons).size!==32||s.buttons.some(k=>!validKey(k))))throw Error('INVALID_BUTTONS');
+    if(!['ru','en','de','fr','zh','ja'].includes(s.language))throw Error('INVALID_LANGUAGE');
+    if(typeof s.ledFlip!=='boolean')throw Error('Invalid flip');
   }
   save(patch){
     const next={...this.settings,...patch};this.validate(next);
     if(this.file){fs.mkdirSync(path.dirname(this.file),{recursive:true});const tmp=this.file+'.tmp';fs.writeFileSync(tmp,JSON.stringify(next,null,2)+'\n');fs.renameSync(tmp,this.file)}
     this.settings=next;
   }
-  snapshot(){return{staff:this.staff,blocked:this.blocked,settings:this.settings,calibration:this.calibration,error:this.error,ports:this.ports,led:this.led,counters:[...this.counters],devices:this.devices}}
+  snapshot(){return{staff:this.staff,blocked:this.blocked,settings:this.settings,calibration:this.calibration,error:this.error,ports:this.ports,led:this.led,counters:[...this.counters],devices:this.devices,sideTest:this.sideTest}}
   publish(){this.emit('change',this.snapshot())}
   cancel(){this.calibration=null;this.emit('calibrate',-1)}
   gateway({staff=null,blocked=false,error=''}){
     const wasActive=!!this.staff,wasBlocked=this.blocked,entered=!this.staff&&staff?.role==='technician';this.staff=staff?.role==='technician'?staff:null;this.blocked=!!blocked;this.error=error;
-    if(!this.staff&&(wasActive||this.calibration||wasBlocked!==this.blocked))this.cancel();
+    if(!this.staff){this.sideTest=null;if(wasActive||this.calibration||wasBlocked!==this.blocked)this.cancel()};
     if(entered){this.counters.fill(0);this.emit('enter');this.emit('calibrate',-1)}
     this.publish();
   }
   ledStatus(status){
     this.led=status;
-    if(!status.connected&&this.calibration){this.cancel();this.error='Arduino отключена. Калибровка отменена; прежние привязки сохранены.'}
+    if(!status.connected&&this.calibration){this.cancel();this.error='LED_NOT_CONNECTED'}
     this.publish();
   }
   input(frame){
@@ -33,20 +46,20 @@ class Technician extends EventEmitter{
     const active=[...new Set(frame.active)],previous=this.active,devices=frame.devices;
     const disconnected=this.devices.some(d=>!devices.includes(d));
     this.active=active;this.devices=devices;
-    if(!this.initialized){this.initialized=true;if(this.calibration&&!active.length)this.calibration.armed=true;this.publish();return}
+    if(!this.initialized){this.initialized=true;this.publish();return}
     const pressed=active.filter(k=>!previous.includes(k));
     if(this.calibration){
       const c=this.calibration;
-      if(disconnected){this.cancel();this.error='USB-контроллер отключён. Калибровка отменена; прежние привязки сохранены.'}
-      else if(!c.armed){if(!active.length){c.armed=true;c.pending=null}}
-      else if(active.length>1){c.armed=false;c.pending=null;this.error='Нажмите только одну кнопку или одно направление. Отпустите всё и повторите.'}
-      else if(pressed.length){
-        if(c.buttons.includes(pressed[0])){c.armed=false;c.pending=null;this.error='Эта кнопка уже назначена. Отпустите её и нажмите другую.'}
-        else{c.pending=pressed[0];this.error=''}
-      }else if(c.pending&&!active.length){
-        const buttons=[...c.buttons,c.pending];
-        if(buttons.length===32){this.save({buttons});this.calibration=null;this.emit('calibrate',-1)}
-        else{this.calibration={channel:buttons.length,buttons,armed:true,pending:null};this.emit('calibrate',buttons.length)}
+      if(disconnected){this.cancel();this.error='USB_CONTROLLER_LOST'}
+      else{
+        const blocked=(c.blocked||[]).filter(k=>active.includes(k));c.blocked=blocked;
+        if(pressed.some(k=>c.buttons.includes(k)))this.error='SENSOR_USED';
+        const candidate=pressed.find(k=>!c.buttons.includes(k)&&!blocked.includes(k));
+        if(candidate){
+          const buttons=[...c.buttons];buttons[c.channel]=candidate;this.error='';
+          if(c.channel===31){this.save({buttons,mappingVersion:2});this.calibration=null;this.emit('calibrate',-1)}
+          else{this.calibration={channel:c.channel+1,buttons,blocked};this.emit('calibrate',c.channel+1)}
+        }
       }
       this.publish();return;
     }
@@ -58,19 +71,22 @@ class Technician extends EventEmitter{
     if(this.staff||disconnected||devices.length!==this.lastDeviceCount)this.publish();this.lastDeviceCount=devices.length;
   }
   command(x){
-    if(!this.staff)throw Error('Требуется браслет техника');this.error='';
+    if(!this.staff)throw Error('STAFF_REQUIRED');this.error='';
     if(x.type==='calibrate'){
-      if(!this.led.connected)throw Error('Сначала подключите Arduino и выберите COM-порт');
-      this.calibration={channel:0,buttons:[],armed:this.initialized&&!this.active.length,pending:null};this.emit('calibrate',0);
+      if(!this.led.connected)throw Error('LED_NOT_CONNECTED');
+      this.calibration={channel:0,buttons:Array(32).fill(null),blocked:[...this.active]};this.emit('calibrate',0);
     }else if(x.type==='cancel')this.cancel();
     else if(x.type==='port'){this.save({ledPort:String(x.port).trim().toUpperCase().replace(/^OFF$/,'off').replace(/^AUTO$/,'auto')});this.cancel();this.emit('port',this.settings.ledPort)}
+    else if(x.type==='language')this.save({language:x.language});
+    else if(x.type==='flip'){this.save({ledFlip:!!x.value,buttons:null});this.emit('flip',this.settings.ledFlip)}
+    else if(x.type==='side-test'){this.sideTest=['left','right'].includes(x.side)?x.side:null;this.emit('side-test',this.sideTest)}
     else if(x.type==='ports')this.emit('ports');
     else if(x.type==='test'){
-      if(this.calibration)throw Error('Сначала завершите калибровку');
-      if(!Number.isInteger(x.slot)||x.slot<0||x.slot>=32)throw Error('Некорректный диод');this.emit('pulse',x.slot);
+      if(this.calibration)throw Error('CALIBRATION_ACTIVE');
+      if(!Number.isInteger(x.slot)||x.slot<0||x.slot>=32)throw Error('INVALID_LED');this.emit('pulse',x.slot);
     }else if(['close','block','unblock'].includes(x.type))this.emit('gateway-command',x.type);
-    else throw Error('Неизвестная команда');
+    else throw Error('UNKNOWN_COMMAND');
     this.publish();return this.snapshot();
   }
 }
-module.exports={Technician};
+module.exports={Technician,mirrorSlot};

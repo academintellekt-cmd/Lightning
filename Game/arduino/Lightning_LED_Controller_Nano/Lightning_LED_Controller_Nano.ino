@@ -1,19 +1,21 @@
 #include <Adafruit_NeoPixel.h>
 
-const uint8_t DATA_PIN = 6;
+const uint8_t DATA_PIN = A0;
 const uint8_t BUTTONS = 16;
 const uint8_t LEDS_PER_BUTTON = 1;
 const uint16_t LEDS_PER_PLAYER = BUTTONS;
 // One continuous WS2812 chain: player 1 = 0..15, player 2 = 16..31.
 Adafruit_NeoPixel physicalStrip(32, DATA_PIN, NEO_GRB + NEO_KHZ800);
+bool flipStrip = false;
 class LedPanel {
  public:
+  static uint16_t physicalIndex(uint16_t i) { return flipStrip ? (uint16_t)(31 - i) : i; }
   LedPanel(uint8_t offset) : offset_(offset) {}
-  void clear() { for (uint8_t i = 0; i < BUTTONS; i++) physicalStrip.setPixelColor(offset_ + i, 0); }
+  void clear() { for (uint8_t i = 0; i < BUTTONS; i++) physicalStrip.setPixelColor(physicalIndex(offset_ + i), 0); }
   void show() { physicalStrip.show(); }
   uint32_t Color(uint8_t r, uint8_t g, uint8_t b) { return Adafruit_NeoPixel::Color(r, g, b); }
-  uint32_t getPixelColor(uint16_t i) { return physicalStrip.getPixelColor(offset_ + i); }
-  void setPixelColor(uint16_t i, uint32_t c) { if (i < BUTTONS) physicalStrip.setPixelColor(offset_ + i, c); }
+  uint32_t getPixelColor(uint16_t i) { return physicalStrip.getPixelColor(physicalIndex(offset_ + i)); }
+  void setPixelColor(uint16_t i, uint32_t c) { if (i < BUTTONS) physicalStrip.setPixelColor(physicalIndex(offset_ + i), c); }
   void setPixelColor(uint16_t i, uint8_t r, uint8_t g, uint8_t b) { setPixelColor(i, Color(r, g, b)); }
  private:
   uint8_t offset_;
@@ -59,8 +61,8 @@ uint32_t rainbowColor(LedPanel &strip, uint8_t value) {
 uint32_t colorCode(LedPanel &strip, char code) {
   switch (code) {
     case '1': return strip.Color(255, 0, 0);     // clear red
-    case '2': return strip.Color(0, 110, 255);   // blue
-    case '3': return strip.Color(0, 235, 65);    // green
+    case '2': return strip.Color(0, 80, 255);   // blue
+    case '3': return strip.Color(0, 255, 0);    // clear green
     case '4': return strip.Color(255, 190, 0);   // yellow
     case '5': return strip.Color(75, 0, 255);    // deep violet
     default: return 0;
@@ -85,13 +87,13 @@ void applyState(uint16_t blueMask, uint16_t orangeMask, uint8_t boostFlags,
     if (blueMask & bit) {
       bool powerVisible = (boostFlags & 0x04) && position == bluePower;
       uint32_t color = (blueBoost || powerVisible)
-        ? blueStrip.Color(0, 255, 55) : blueStrip.Color(0, 130, 255);
+        ? blueStrip.Color(0, 255, 55) : blueStrip.Color(0, 80, 255);
       setButton(blueStrip, BLUE_ORDER, position, color);
     }
     if (orangeMask & bit) {
       bool powerVisible = (boostFlags & 0x08) && position == orangePower;
       uint32_t color = (orangeBoost || powerVisible)
-        ? orangeStrip.Color(0, 255, 55) : orangeStrip.Color(255, 90, 0);
+        ? orangeStrip.Color(0, 255, 55) : orangeStrip.Color(255, 100, 0);
       setButton(orangeStrip, ORANGE_ORDER, position, color);
     }
   }
@@ -155,12 +157,12 @@ void showCatch(uint8_t player) {
   if (lastCatchStep[player] == index && !positionFlashActive[player]) return;
   lastCatchStep[player] = index;
   strip.clear();
-  uint32_t ownColor = player == 0 ? strip.Color(0, 110, 255) : strip.Color(255, 90, 0);
+  uint32_t ownColor = player == 0 ? strip.Color(0, 80, 255) : strip.Color(255, 100, 0);
   for (uint8_t position = 1; position <= BUTTONS; position++) {
     if (catchFilledMask[player] & (1U << (position - 1))) setButton(strip, order, position, ownColor);
   }
   const uint32_t colors[4] = {
-    strip.Color(255, 90, 0), strip.Color(0, 110, 255),
+    strip.Color(255, 100, 0), strip.Color(0, 80, 255),
     strip.Color(0, 235, 65), strip.Color(255, 20, 130)
   };
   setButton(strip, order, catchPosition[player], colors[index]);
@@ -172,7 +174,7 @@ void showDots(uint8_t player, uint8_t first, uint8_t second) {
   LedPanel &strip = player == 0 ? blueStrip : orangeStrip;
   const uint8_t *order = player == 0 ? BLUE_ORDER : ORANGE_ORDER;
   strip.clear();
-  uint32_t playerColor = player == 0 ? strip.Color(0, 110, 255) : strip.Color(255, 90, 0);
+  uint32_t playerColor = player == 0 ? strip.Color(0, 80, 255) : strip.Color(255, 100, 0);
   setButton(strip, order, first, playerColor);
   setButton(strip, order, second, playerColor);
   applyPositionFeedback(player, strip, order);
@@ -183,8 +185,8 @@ void applyOwners(const String &digits) {
   blueStrip.clear(); orangeStrip.clear();
   for (uint8_t position = 1; position <= BUTTONS && position <= digits.length(); position++) {
     char owner = digits.charAt(position - 1);
-    uint32_t colorB = owner == '1' ? blueStrip.Color(0, 110, 255) : owner == '2' ? blueStrip.Color(255, 90, 0) : 0;
-    uint32_t colorO = owner == '1' ? orangeStrip.Color(0, 110, 255) : owner == '2' ? orangeStrip.Color(255, 90, 0) : 0;
+    uint32_t colorB = owner == '1' ? blueStrip.Color(0, 80, 255) : owner == '2' ? blueStrip.Color(255, 100, 0) : 0;
+    uint32_t colorO = owner == '1' ? orangeStrip.Color(0, 80, 255) : owner == '2' ? orangeStrip.Color(255, 100, 0) : 0;
     setButton(blueStrip, BLUE_ORDER, position, colorB);
     setButton(orangeStrip, ORANGE_ORDER, position, colorO);
   }
@@ -194,14 +196,14 @@ void applyOwners(const String &digits) {
 void applyPong(int ball, uint8_t bluePaddle, uint8_t orangePaddle, uint8_t server, bool serving, bool active) {
   blueStrip.clear(); orangeStrip.clear();
   if (serving) {
-    if (server == 0) setButton(blueStrip, BLUE_ORDER, bluePaddle, blueStrip.Color(0, 110, 255));
-    else setButton(orangeStrip, ORANGE_ORDER, orangePaddle, orangeStrip.Color(255, 90, 0));
+    if (server == 0) setButton(blueStrip, BLUE_ORDER, bluePaddle, blueStrip.Color(0, 80, 255));
+    else setButton(orangeStrip, ORANGE_ORDER, orangePaddle, orangeStrip.Color(255, 100, 0));
   } else {
     uint8_t receiver = 1 - server;
-    if (receiver == 0) setButton(blueStrip, BLUE_ORDER, bluePaddle, active ? blueStrip.Color(0, 255, 55) : blueStrip.Color(0, 110, 255));
-    else setButton(orangeStrip, ORANGE_ORDER, orangePaddle, active ? orangeStrip.Color(0, 255, 55) : orangeStrip.Color(255, 90, 0));
-    if (ball < 16) setButton(blueStrip, BLUE_ORDER, ball + 1, blueStrip.Color(0, 110, 255));
-    else setButton(orangeStrip, ORANGE_ORDER, 32 - ball, orangeStrip.Color(255, 90, 0));
+    if (receiver == 0) setButton(blueStrip, BLUE_ORDER, bluePaddle, active ? blueStrip.Color(0, 255, 55) : blueStrip.Color(0, 80, 255));
+    else setButton(orangeStrip, ORANGE_ORDER, orangePaddle, active ? orangeStrip.Color(0, 255, 55) : orangeStrip.Color(255, 100, 0));
+    if (ball < 16) setButton(blueStrip, BLUE_ORDER, ball + 1, blueStrip.Color(0, 80, 255));
+    else setButton(orangeStrip, ORANGE_ORDER, 32 - ball, orangeStrip.Color(255, 100, 0));
   }
   blueStrip.show(); orangeStrip.show();
 }
@@ -241,8 +243,8 @@ void cancelDynamicEffects() {
 }
 
 void flashRoundWinner(char winner) {
-  uint32_t blue = winner == 'B' ? blueStrip.Color(0, 110, 255) : winner == 'O' ? blueStrip.Color(255, 90, 0) : blueStrip.Color(255, 255, 255);
-  uint32_t orange = winner == 'B' ? orangeStrip.Color(0, 110, 255) : winner == 'O' ? orangeStrip.Color(255, 90, 0) : orangeStrip.Color(255, 255, 255);
+  uint32_t blue = winner == 'B' ? blueStrip.Color(0, 80, 255) : winner == 'O' ? blueStrip.Color(255, 100, 0) : blueStrip.Color(255, 255, 255);
+  uint32_t orange = winner == 'B' ? orangeStrip.Color(0, 80, 255) : winner == 'O' ? orangeStrip.Color(255, 100, 0) : orangeStrip.Color(255, 255, 255);
   for (uint8_t n = 0; n < 2; n++) {
     for (uint8_t position = 1; position <= BUTTONS; position++) {
       setButton(blueStrip, BLUE_ORDER, position, blue);
@@ -257,8 +259,8 @@ void testLines() {
   for (uint8_t position = 1; position <= BUTTONS; position++) {
     blueStrip.clear();
     orangeStrip.clear();
-    setButton(blueStrip, BLUE_ORDER, position, blueStrip.Color(0, 80, 180));
-    setButton(orangeStrip, ORANGE_ORDER, position, orangeStrip.Color(180, 50, 0));
+    setButton(blueStrip, BLUE_ORDER, position, blueStrip.Color(0, 80, 255));
+    setButton(orangeStrip, ORANGE_ORDER, position, orangeStrip.Color(255, 100, 0));
     blueStrip.show();
     orangeStrip.show();
     delay(100);
@@ -285,13 +287,33 @@ void handleCommand(String command) {
     Serial.println("LIGHTNING_LED V6 32 READY");
     return;
   }
+  if (command == "FLIP 1" || command == "FLIP 0") {
+    flipStrip = command.endsWith("1");
+    physicalStrip.clear();
+    physicalStrip.show();
+    Serial.println("OK FLIP");
+    return;
+  }
+  if (command == "SIDE L" || command == "SIDE R") {
+    idleAnimation = false;
+    cancelDynamicEffects();
+    confirmPosition[0] = confirmPosition[1] = 0;
+    physicalStrip.clear();
+    bool left = command.endsWith("L");
+    LedPanel &strip = left ? blueStrip : orangeStrip;
+    const uint8_t *order = left ? BLUE_ORDER : ORANGE_ORDER;
+    for (uint8_t position = 1; position <= BUTTONS; position++) setButton(strip, order, position, strip.Color(255, 255, 255));
+    strip.show();
+    Serial.println("OK SIDE");
+    return;
+  }
   if (command.startsWith("CAL ")) {
     idleAnimation = false;
     cancelDynamicEffects();
     confirmPosition[0] = confirmPosition[1] = 0;
     physicalStrip.clear();
     int channel = command.substring(4).toInt();
-    if (channel >= 1 && channel <= 32) physicalStrip.setPixelColor(channel - 1, physicalStrip.Color(255, 255, 255));
+    if (channel >= 1 && channel <= 32) physicalStrip.setPixelColor(LedPanel::physicalIndex(channel - 1), physicalStrip.Color(255, 255, 255));
     physicalStrip.show();
     Serial.println("OK CAL");
     return;
@@ -415,7 +437,7 @@ void handleCommand(String command) {
 void setup() {
   Serial.begin(115200);
   physicalStrip.begin();
-  physicalStrip.setBrightness(90);
+  physicalStrip.setBrightness(255);
   applyState(0, 0, 0, 0, 0);
   idleAnimation = true;
   Serial.println("LIGHTNING_LED V6 32 READY");

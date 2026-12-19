@@ -22,7 +22,7 @@ assert.equal(config.controlOrientation,'auto','control orientation must default 
 assert(app.includes("innerHeight>innerWidth?'portrait':'landscape'"),'automatic orientation must use the actual window dimensions');
 assert(app.includes("if(role==='control')app.innerHTML=`<section class=\"screen control-game\""),'control display must use the reduced in-game layout');
 assert(style.includes('body.portrait .mode-grid{grid-template-columns:1fr'),'portrait mode list must use a single scrollable column');
-assert(/setPhase\('gameover'\);phaseTimer=setTimeout\(\(\)=>\{setPhase\('results'\);phaseTimer=setTimeout\(\(\)=>\{setPhase\('leaderboard'\)/.test(app),'session end must show game over, results and then leaderboard');
+assert(/setPhase\('gameover'\);resultColors\(\);phaseTimer=setTimeout\(\(\)=>\{setPhase\('results'\);phaseTimer=setTimeout\(\(\)=>\{setPhase\('leaderboard'\)/.test(app),'session end must show game over, results and then leaderboard');
 assert.equal(config.strivex.enabled,true,'StriveX must be enabled in the production configuration');
 assert.equal(config.strivex.transport,'websocket','updated Gateway must use the gameserver WebSocket adapter');
 assert.equal(config.strivex.wsPort,4200,'Lightning and Gateway must agree on WebSocket port 4200');
