@@ -43,7 +43,7 @@ function log(item){const entry={time:new Date().toISOString(),...item};striveXLo
 function webSocketSnapshot(){return{...(striveXSession?.snapshot()||{transport:'websocket',connected:false,state:'disconnected'}),queue:lastQueue,enabled:runtimeConfig.strivex.enabled,developmentMode:runtimeConfig.strivex.developmentMode,log:[...striveXLog]}}
 function setupWebSocket(c){
   const demo=!!(c.strivex.demoLobby&&c.strivex.developmentMode);
-  striveXSession=demo?new DemoGateway({paidSeconds:300}):new StrivexSession({host:'127.0.0.1',port:c.strivex.wsPort,game:'lightning',version:app.getVersion(),protocol:1});
+  striveXSession=demo?new DemoGateway({paidSeconds:300}):new StrivexSession({outboxDirectory:path.join(app.getPath('userData'),'session-result-outbox'),host:'127.0.0.1',port:c.strivex.wsPort,game:'lightning',version:app.getVersion(),protocol:1});
   striveXSession.on('technician',message=>technician.gateway(message));
   if(demo)log({event:'demo_lobby_enabled'});
   striveXSession.on('listening',address=>{log({event:'websocket_listening',...address});emit('strivex-status',webSocketSnapshot())});striveXSession.on('connection',status=>{if(!status.connected)lastQueue=null;log({event:status.connected?'gateway_connected':'gateway_disconnected'});emit('strivex-status',webSocketSnapshot())});

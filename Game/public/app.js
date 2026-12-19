@@ -373,11 +373,17 @@
   function returnToModes(){clearTimers();engine.reset();advancedEngine.reset();state={...state,phase:gatewayMode&&gatewaySessionActive?'lobby':'modes',scores:[0,0],boost:[false,false],power:[0,0],powerVisible:true,colorStage:'',colorTarget:[],playerColorTarget:[[],[]],playerColorStage:['',''],colorInput:[[],[]],roundRemainingMs:0,advanced:{},remainingMs:state.durationMinutes*60000};publish();idleColors();audio?.setGameDuck(false,0);audio?.crossfade('menu')}
   function abortGame(){quitConfirm=false;if(gatewaySessionActive){returnToModes();snapshot();return}const external=striveXActive;if(external){lightning.striveXFinal({type:'failed',meta:{fail_reason:'cancelled',mode:state.mode}});striveXActive=false}(external?reset:returnToModes)();snapshot()}
   function sessionScore(){return sessionRounds.reduce((best,round)=>Math.max(best,Number(round.score)||0),0)}
-  function addSessionRound(status='completed'){sessionRounds.push({mode:state.mode,difficulty:LobbyOptions.modeOptions(state.mode,cfg.durationOptionsMinutes||[1,2,3]).difficulties.length?state.difficulty:null,variant:state.mode==='catchColor'?state.variant:null,durationMinutes:state.durationMinutes,scores:[...state.scores],score:Math.max(...state.scores),status,finished_at:new Date().toISOString()})}
+  function addSessionRound(status='completed'){sessionRounds.push({boosts:runtime.boostCounts?.slice(),hits:runtime.hits?.slice(),mode:state.mode,difficulty:LobbyOptions.modeOptions(state.mode,cfg.durationOptionsMinutes||[1,2,3]).difficulties.length?state.difficulty:null,variant:state.mode==='catchColor'?state.variant:null,durationMinutes:state.durationMinutes,scores:[...state.scores],score:Math.max(...state.scores),status,finished_at:new Date().toISOString()})}
   function finishGatewaySession(status='completed',reason='session_end'){
     if(!gatewaySessionActive)return;
     if(state.phase==='game'){clearTimers();if(!['colorMatch','colorSequence',...advancedModes].includes(state.mode))state.scores=engine.finish().scores;else if(advancedModes.has(state.mode))state.scores=[...advancedEngine.scores];addSessionRound(status==='timeout'?'timeout':'abandoned');save()}
-    const score=sessionScore(),meta={rounds:sessionRounds,best:score,total:sessionRounds.reduce((sum,r)=>sum+(Number(r.score)||0),0),player:{uid:sessionCardUids[0],name:state.names[0]},points:SessionPoints.bestPoints(gatewayUids,sessionRounds),records:SessionRecords.bestRecords(gatewayUids,sessionRounds,'lightning',r=>({mode_id:r.variant?`${r.mode}:${r.variant}`:r.mode,level_id:SessionRecords.levelId(r.difficulty,r.durationMinutes),difficulty:r.difficulty||null})),reason};
+    const profiles=cards();
+    const progress=gatewayUids.flatMap(uid=>{
+      const profile=profiles[uid];
+      if(!profile)return [];
+      return [{uid,basicCompleted:profile.basicCompleted,sequenceHardCompleted:profile.sequenceHardCompleted,hardUnlocks:profile.hardUnlocks,updatedAt:profile.updatedAt}];
+    });
+    const score=sessionScore(),meta={progress,rounds:sessionRounds,best:score,total:sessionRounds.reduce((sum,r)=>sum+(Number(r.score)||0),0),player:{uid:sessionCardUids[0],name:state.names[0]},points:SessionPoints.bestPoints(gatewayUids,sessionRounds),records:SessionRecords.bestRecords(gatewayUids,sessionRounds,'lightning',r=>({mode_id:r.variant?`${r.mode}:${r.variant}`:r.mode,level_id:SessionRecords.levelId(r.difficulty,r.durationMinutes),difficulty:r.difficulty||null})),reason};
     lightning.striveXFinal({type:'result',number:score,status,meta});gatewaySessionActive=false;gatewayRemainingMs=0;sessionRounds=[];gatewayUids=[];sessionCardUids=[null,null];state.names=[...cfg.offline.playerNames];reset();
   }
   function endSession(){if(gatewaySessionActive){finishGatewaySession('completed','player_exit');return}sessionCardUids=[null,null];guestBasic=[false,false];guestSequenceHard=[false,false];pendingUid='';pendingPlayer=0;state.names=[...cfg.offline.playerNames];state.playerBasic=[false,false];state.sequenceHard=[false,false];state.unlockHard={catchColor:[false,false],intersection:[false,false],pong:[false,false]};reset()}
@@ -467,6 +473,7 @@
     bonusTimer=setTimeout(animate,Math.min(4000,cfg.modifiers.blinkAfterMs||4000));
   }
   function activateBoost(player){
+    runtime.boostCounts[player]++;
     runtime.powerToken++;clearTimeout(bonusTimer);state.power=[0,0];state.powerVisible=true;state.boost[player]=true;const token=++runtime.boostToken[player];audio?.effect('bonus');
     sendLeds();publish();if(runtime.queued){runtime.queued=false;setTimeout(spawnPower,0)}
     setTimeout(()=>{if(runtime.boostToken[player]!==token)return;state.boost[player]=false;sendLeds();publish()},cfg.modifiers.durationMs);
@@ -585,7 +592,7 @@
     }
   }
   function startGame(){
-    runtime.hits=[0,0];runtime.next=[cfg.modifiers.everyHits,cfg.modifiers.everyHits];runtime.queued=false;runtime.boostToken=[0,0];state.boost=[false,false];state.power=[0,0];
+    runtime.hits=[0,0];runtime.next=[cfg.modifiers.everyHits,cfg.modifiers.everyHits];runtime.queued=false;runtime.boostToken=[0,0];runtime.boostCounts=[0,0];state.boost=[false,false];state.power=[0,0];
     state.phase='game';state.scores=[0,0];state.remainingMs=state.durationMinutes*60000;runtime.lastEndSecond=0;audio?.setGameDuck(state.mode==='colorSequence',0);audio?.playGame(state.mode);serial(`MODE GAME ${state.mode.toUpperCase()}`);
     if(state.mode==='colorMatch'){colorEngine.scores=[0,0];colorEngine.round=0;beginMatchRound()}
     else if(state.mode==='colorSequence'){colorEngine.scores=[0,0];colorEngine.round=0;beginSequenceRound()}
